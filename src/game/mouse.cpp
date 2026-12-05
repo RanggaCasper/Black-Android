@@ -25,6 +25,7 @@ using flash::Type;
 
 namespace game {
 void Aimbot(X86Context& ctx);  // esp.cpp
+float AssistAim(X86Context& ctx, bool turning);  // esp.cpp: AIM ASSIST, the turn's share left over an enemy
 }
 
 // degrees a count at sensitivity 1
@@ -35,18 +36,75 @@ constexpr uint32_t kControllerYaw = 0x18;
 constexpr uint32_t kControllerPitch = 0x1C;
 constexpr uint32_t kControllerAimWanted = 0x45;
 constexpr uint32_t kControllerAimHeld = 0x104;
+// degrees a second at full stick, and the power the stick is raised to
+constexpr uint32_t kControllerYawSpeed = 0xB8;
+constexpr uint32_t kControllerPitchSpeed = 0xBC;
+constexpr uint32_t kControllerCurve = 0xC8;
+// the right stick this frame, turn left and turn up; the gun's sway reads them as player+0x5C8 and +0x5CC
+constexpr uint32_t kControllerStickYaw = 0xD8;
+constexpr uint32_t kControllerStickPitch = 0xDC;
+
+// the stick deflection that turns as far through the game's curve, full the turn of a full stick
+static float Deflection(float degrees, float full, float curve) {
+    if (!(full > 0)) return 0.0f;
+    float x = std::min(std::fabs(degrees) / full, 1.0f);
+    if (curve > 0) x = std::pow(x, 1.0f / curve);
+    return std::copysign(x, degrees);
+}
+
+constexpr float kSwayEase = 0.06f;  // seconds the swipe's stick takes to follow its turn
+
+// Weapon inertia (the PC port's), always on: the gun sways with the right stick, with the game's own spring. While the stick
+// rests, it is given the deflection that turns the view as fast as the touch screen or the mouse did, so the gun
+// trails their turn as it trails the stick's. A swipe turns in uneven steps, a frame with none between two with
+// some: the stick it is given eases toward each frame's over kSwayEase, as a thumb on a real stick would, and back
+// to rest once the swipe stops. Every frame, edi the world, xmm2 the zoom scale
+static void UpdateSway(X86Context& ctx, float yaw, float pitch) {
+    static float eased[2];
+    uint32_t c = ctx.esi;
+    bool stick = G<float>(c + kControllerStickYaw) != 0 || G<float>(c + kControllerStickPitch) != 0;
+    if (stick) {  // the real stick's own
+        eased[0] = eased[1] = 0;
+        return;
+    }
+    float dt = G<float>(ctx.edi + kTimerDt);
+    float frame = ctx.xmm[2].f[0] * dt;
+    float curve = G<float>(c + kControllerCurve);
+    float want[2] = {Deflection(yaw, frame * G<float>(c + kControllerYawSpeed), curve),
+                     Deflection(-pitch, frame * G<float>(c + kControllerPitchSpeed), curve)};
+    float k = dt > 0 ? 1 - std::exp(-dt / kSwayEase) : 0;
+    for (float& e : eased) e = std::fabs(e) < 1e-4f ? 0 : e;
+    for (int i = 0; i < 2; i++) eased[i] += (want[i] - eased[i]) * k;
+    G<float>(c + kControllerStickYaw) = eased[0];
+    G<float>(c + kControllerStickPitch) = eased[1];
+}
 
 // esi the player's controller, xmm2 the zoom scale, kept for the touch controls' scope zoom. The game adds the stick,
 // clamps the pitch and wraps the yaw after this.
 void MouseLook(X86Context& ctx, uint8_t*) {
     game::g_zoom = ctx.xmm[2].f[0];
     game::Aimbot(ctx);
-    float dx;
-    float dy;
-    if (!input::TakeMouse(dx, dy)) return;
+    float dx = 0;
+    float dy = 0;
+    bool mouse = input::TakeMouse(dx, dy);
+    // AIM ASSIST: the stick's turn (xmm3) and the touch screen's slowed over an enemy
+    bool stick = ctx.xmm[3].f[0] != 0;
+    float friction = game::AssistAim(ctx, mouse || stick);
+    ctx.xmm[3].f[0] *= friction;
+    if (!mouse) {
+        UpdateSway(ctx, 0, 0);  // the swipe's stick back to rest
+        return;
+    }
+    // the mouse aims as on a PC shooter, never dragged over a target; the touch screen's look keeps the friction
+    if (!input::KeyboardActive()) {
+        dx *= friction;
+        dy *= friction;
+    }
     float scale = kDegrees * ctx.xmm[2].f[0];
-    G<float>(ctx.esi + kControllerYaw) -= std::remainder(dx * scale, 360.0f);
-    G<float>(ctx.esi + kControllerPitch) += dy * scale;
+    float yaw = -std::remainder(dx * scale, 360.0f), pitch = dy * scale;
+    G<float>(ctx.esi + kControllerYaw) += yaw;
+    G<float>(ctx.esi + kControllerPitch) += pitch;
+    UpdateSway(ctx, yaw, pitch);
 }
 
 // false with the keyboard or mouse used last: no pull of the view to a target, no shots bent to one

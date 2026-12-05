@@ -184,6 +184,37 @@ X86_FUNC(sub_000D6850) {
     Emit(ctx, base, points, __imp__sub_000D6850);
 }
 
+// Points through a matrix, eax, its offset at +0x10 left for the emitter to add: here a Flash page's solid shape.
+// Pages let their fills run 150 stage pixels past the 4:3 stage, enough for 16:9: the sniper scope's black sides are
+// WpnScope's 8x8 rectangle, from -154 to 66 and from 571 to 791. On a wider screen that rectangle's run past the
+// stage is stretched to reach the screen's sides. Its own points move, so it opens, closes and fades with its page
+X86_EXTERN_FUNC(__imp__sub_00020D90);
+X86_FUNC(sub_00020D90) {
+    constexpr uint32_t kFromSolid = 0xD6EF8;
+    constexpr uint32_t kRectPoints = 6;
+    constexpr float kRectSide = 8, kRun = 150, kStage = 640;
+    uint32_t count = ctx.ecx, matrix = ctx.eax;
+    uint32_t from = R32(ctx.esp), to = R32(ctx.esp + 4), points = R32(ctx.esp + 8);
+    __imp__sub_00020D90(ctx, base);
+    uint32_t ui = R32(kUi);
+    if (from != kFromSolid || count != kRectPoints || !ui || !game::Wide()) return;
+    float stretch = G<float>(kStageX) / kRun;
+    if (stretch <= 1) return;
+    for (uint32_t i = 0; i < count * 2; i++) {
+        float v = G<float>(points + i * 4);
+        if (v != 0 && v != kRectSide) return;
+    }
+    float left = G<float>(kStageX) * G<float>(ui + kStageScaleX);
+    float right = left + kStage * G<float>(ui + kStageScaleX);
+    float offset = G<float>(matrix + 0x10);
+    for (uint32_t i = 0; i < count; i++) {
+        float& x = G<float>(to + i * 8);
+        float at = x + offset;
+        if (at < left) x = left - (left - at) * stretch - offset;
+        else if (at > right) x = right + (at - right) * stretch - offset;
+    }
+}
+
 // Begin. Left alone: the Flash player's, the host's, a smaller target's
 X86_EXTERN_FUNC(__imp__sub_000D99A0);
 X86_FUNC(sub_000D99A0) {

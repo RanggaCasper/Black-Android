@@ -9,6 +9,11 @@
 using namespace kernel;
 using namespace layout;
 
+namespace game {
+bool IsEnemy(uint32_t who);  // esp.cpp
+void EnemyHit(uint32_t victim, uint32_t attacker, float health_before, bool enemy);  // esp.cpp: ENEMY HEALTH BAR
+}  // namespace game
+
 namespace {
 
 // character: the player is the one in the world container, its kind 2
@@ -81,9 +86,15 @@ X86_FUNC(sub_001E5FA0) {
 // characters' class, the player's has its own
 X86_EXTERN_FUNC(__imp__sub_001E74B0);
 X86_FUNC(sub_001E74B0) {
-    Doomed doomed = Doom(ctx.ecx, R32(ctx.esp + 0x18));
+    uint32_t victim = ctx.ecx, attacker = R32(ctx.esp + 0x18);
+    bool was_dead = victim && R32(victim + kCharDying);
+    float health_before = victim && !was_dead ? G<float>(victim + kCharHealth) : 0.0f;
+    // its side before the bullet: a kill may hand its ai entity (and so its side) back
+    bool enemy = victim && !was_dead && game::IsEnemy(victim);
+    Doomed doomed = Doom(victim, attacker);
     __imp__sub_001E74B0(ctx, base);
     Spare(doomed);
+    if (!was_dead) game::EnemyHit(victim, attacker, health_before, enemy);
 }
 
 // A character's animation event (64-bit hash, then a pointer to the character): the throw takes a grenade

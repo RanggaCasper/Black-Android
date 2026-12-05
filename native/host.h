@@ -1,6 +1,7 @@
 #pragma once
 // What the Android host's parts share: the window, the app's lifecycle and the event routing
 #include <cstdint>
+#include <string>
 #include <vector>
 
 union SDL_Event;
@@ -13,6 +14,8 @@ struct Pad;
 namespace host {
 
 SDL_Window* Window();
+// menu_bridge.cpp: the layout editor's bar (LayoutBar.java) over the game, or away
+void ShowLayoutBar(bool show);
 // the app is in front with a window to draw to; the renderer and the game wait while it is not
 bool Foreground();
 // counts the native windows Android gave the app: the renderer makes its surface again when this changes
@@ -61,6 +64,10 @@ void StepOpacity(int step);
 uint32_t ControlsSize();  // percent of each control's own size
 void StepSize(int step);
 void EditLayout();  // the controls over the screen to drag where they go
+// the editor's bar (LayoutBar.java), UI thread: a button, and the control picked, whether it hides and is hidden
+enum EditAction { kEditReset, kEditSmaller, kEditBigger, kEditHide, kEditCancel, kEditDone };
+void EditorAction(int action);
+bool EditorState(std::string& picked, bool& hideable, bool& hidden);  // false once the editor is closed
 const char* SkinName();  // the buttons' look: CLASSIC (drawn), XBOX or CLEAN (the skin's images)
 void StepSkin(int step);
 const char* StickModeName();  // FLOATING (under the thumb) or FIXED (in its place)

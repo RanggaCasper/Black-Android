@@ -55,8 +55,19 @@ struct Options {
     bool infinite_grenades = false;  // cheat: throwing a grenade keeps the count
     bool unlock_levels = false;  // cheat: every mission open on every difficulty, the save is left as it is
     bool unlock_black_ops = false;  // cheat: Black Ops open on the missions open on another difficulty, the same
-    bool esp = false;  // cheat: a line from the bottom of the screen and a box to each living enemy
+    bool esp = false;  // cheat: ESP LINES, a thin line from the top of the screen to each living enemy (esp.cpp)
+    bool esp_box = false;  // cheat: ESP BOX, a thin box round each living enemy, the same
+    uint32_t esp_size = 1;  // the ESP line's and box's thickness: 0 small, 1 medium, 2 big
+    // cheat: ENEMY HEALTH BAR (esp.cpp): 0 off, 1 over an enemy once the player has hit it, 2 over every enemy the
+    // player can see
+    uint32_t enemy_bars = 0;
     bool aimbot = false;  // cheat: aiming in turns the view to the body of the enemy nearest the crosshair
+    // cheat: AIM ASSIST (esp.cpp): 0 off, 1 low, 2 medium, 3 high; the view pulled to and slowed over an enemy
+    // while the player turns or fires
+    uint32_t aim_assist = 0;
+    // VISUAL EFFECTS (src/game/effects.h): the engine's effects left out, a bit each of effects::Effect; none, the
+    // game as it is
+    uint32_t effects_off = 0;
     std::map<std::string, std::string> keys;  // action id to key names, absent is the default
 };
 Options& Opt();

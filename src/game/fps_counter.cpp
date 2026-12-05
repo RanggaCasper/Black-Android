@@ -22,6 +22,7 @@ using flash::kClipY;
 
 namespace game {
 void DrawEsp(X86Context& ctx, float unit);  // esp.cpp
+bool EspShown();                            // esp.cpp: ESP lines, boxes or health bars to draw
 }
 
 namespace {
@@ -140,7 +141,7 @@ void DrawOverlay(X86Context& ctx, uint8_t*) {
     const TitlePage* title = CurrentTitlePage();
     std::optional<float> slide = title ? LegendSlide(*title) : std::nullopt;
     bool watermark = slide.has_value();
-    bool esp = game::Opt().esp;
+    bool esp = game::EspShown();
     if (!(fps || watermark || esp) || !font || !(h > 0)) return;
     View view{h / 480, w / h / game::Aspect()};
     float& width = G<float>(font + kFontScale);

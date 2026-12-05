@@ -29,6 +29,7 @@
 #include "common/options.h"
 #include "core/log.h"
 #include "d3d/gpu_frame.h"
+#include "game/effects.h"
 #include "gpu/backend.h"
 #include "gpu/shaders.h"
 #include "gpu/texture.h"
@@ -739,7 +740,11 @@ DrawShaders ClassifyShaders(const State& s, const Assembled& a) {
     DrawShaders sh;
     sh.prog = (s.vs_handle & 1) && s.vs && !s.vs->program.empty();
     sh.fixed_transform = !sh.prog && !a.pretransformed;
-    if (!sh.prog) sh.fk = MakeFixedKey(s);
+    if (!sh.prog) {
+        sh.fk = MakeFixedKey(s);
+        // VISUAL EFFECTS' SPECULAR LIGHTING: the fixed function's specular term (light bit 1) left out
+        if (effects::Prune(effects::kSpecularLighting)) sh.fk.light &= ~2u;
+    }
     return sh;
 }
 
@@ -790,7 +795,7 @@ constexpr float kAlphaTestAlways = 7.0f;
 
 // FOG off leaves the constants as fog disabled: the shaders' fog factor is then 1, the colour as drawn
 void FillFogConstants(const State& s, DrawConstants& c) {
-    if (!s.rs[kRsFogEnable] || !game::Opt().fog) return;
+    if (!s.rs[kRsFogEnable] || !game::Opt().fog || effects::Prune(effects::kAtmosphericFog)) return;
     c.fog[0] = Bits(s.rs[kRsFogStart]);
     c.fog[1] = Bits(s.rs[kRsFogEnd]);
     c.fog[2] = Bits(s.rs[kRsFogDensity]);
@@ -805,7 +810,7 @@ void FillSurfaceConstants(const State& s, GuestExtent size, DrawConstants& c) {
     c.misc[0] = float(SimpleState(s, kMAlphaRef) & 0xFF);
     c.misc[1] = SimpleState(s, kMAlphaTestEnable) ? float(CmpIndex(SimpleState(s, kMAlphaFunc))) : kAlphaTestAlways;
     c.misc[2] = float(CmpIndex(s.rs[kRsShadowFunc]));
-    c.misc[3] = s.rs[kRsSpecularEnable] ? 1.0f : 0.0f;
+    c.misc[3] = s.rs[kRsSpecularEnable] && !effects::Prune(effects::kSpecularLighting) ? 1.0f : 0.0f;
 }
 
 void FillCombinerConstants(const State& s, DrawConstants& c) {
@@ -2342,10 +2347,13 @@ VkSampler VulkanBackend::StageSampler(const State& s, int i, const DrawTextures&
     bool filterable = stages.fmt[i] != VK_FORMAT_R32_SFLOAT || r32f_linear_;
     sd.minFilter = lin(min) && filterable ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     sd.magFilter = lin(mag) && filterable ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
-    sd.mipmapMode = mip == kTexfLinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    bool anisotropic = min == kTexfAnisotropic || mag == kTexfAnisotropic;
+    // VISUAL EFFECTS' TRILINEAR TEXTURE FILTER off: no blend between mip levels and no anisotropy, the texture reads
+    // a phone's GPU spends least on
+    bool bilinear = effects::Prune(effects::kLightTextureFilter);
+    sd.mipmapMode = mip == kTexfLinear && !bilinear ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    bool anisotropic = !bilinear && (min == kTexfAnisotropic || mag == kTexfAnisotropic);
     uint32_t an = anisotropic ? std::max<uint32_t>(t[kTssMaxAnisotropy], 1) : 1;
-    uint32_t aniso = app::Get().aniso;
+    uint32_t aniso = bilinear ? 0 : app::Get().aniso;
     bool mipped = mip && stages.levels[i] > 1;
     if (aniso && lin(min) && mipped && !stages.info[i].shadow) an = aniso;
     if (an > 1 && feats_.samplerAnisotropy) {
@@ -2849,7 +2857,8 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
 
     DrawTextures stages;
     if (!BindStageTextures(s, stages) || !draw_rt_ && !draw_ds_) return;
-    if (!game::Opt().bloom && GlowComposite(s, stages)) return;
+    bool glow = game::Opt().bloom && !effects::Prune(effects::kLampGlow);
+    if (!glow && GlowComposite(s, stages)) return;
     PixelKey pk = MakePixelKey(s, stages.info);
     sh.pkey = Hash(&pk, sizeof(pk));
     EnsurePixelShader(pk, sh);

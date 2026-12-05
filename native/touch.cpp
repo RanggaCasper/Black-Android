@@ -737,6 +737,7 @@ void OpenEditor() {
     g_before_preset = g_preset;
     g_selected = -1;
     g_editing = true;
+    host::ShowLayoutBar(true);
 }
 
 bool InMenus() { return input::g_menu; }
@@ -761,43 +762,13 @@ void Centre(size_t i, float& cx, float& cy) {
 
 float Radius(size_t i) { return g_layout[i].r * g_scale * Height(); }
 
-// the editor's bar at the top: Reset, smaller and bigger for the picked control, hide or show it, Cancel, Done, in
-// screen shares
-constexpr const char* kBarLabels[] = {"RESET", "-", "+", "HIDE", "CANCEL", "DONE"};
-enum { kBarReset, kBarSmaller, kBarBigger, kBarHide, kBarCancel, kBarDone, kBarCount };
-constexpr float kBarY = 0.17f, kBarH = 0.09f, kBarW = 0.14f, kBarGap = 0.02f;
-constexpr float kBarSizeW = 0.07f;                       // the - and + buttons
-constexpr float kMinRadius = 0.02f, kMaxRadius = 0.25f;  // a control's own radius, in screen heights
-constexpr float kSizeStep = 1.1f;                        // a tap on - or +
-
-float BarWidth(int i) { return i == kBarSmaller || i == kBarBigger ? kBarSizeW : kBarW; }
+// the editor's bar (Reset, - and +, Hide, Cancel, Done) is the activity's own view, LayoutBar.java, through
+// native/menu_bridge.cpp: a control's own radius, in screen heights, and a tap on - or +
+constexpr float kMinRadius = 0.02f, kMaxRadius = 0.25f;
+constexpr float kSizeStep = 1.1f;
 
 // the picked control can be hidden: not the stick, nor the way back out of the menus
 bool Hideable(int i) { return i >= 0 && size_t(i) < kButtonCount && !kButtons[size_t(i)].keep; }
-
-const char* BarLabel(int i) {
-    if (i == kBarHide && Hideable(g_selected) && g_layout[size_t(g_selected)].hidden) return "SHOW";
-    return kBarLabels[i];
-}
-
-// the bar's button under a point, -1 for none
-int BarAt(float x, float y, float rect[4] = nullptr, int which = -1) {
-    float w = Width(), h = Height();
-    float total = (kBarCount - 1) * kBarGap;
-    for (int i = 0; i < kBarCount; i++) total += BarWidth(i);
-    float left = 0.5f - total / 2;
-    for (int i = 0; i < kBarCount; i++) {
-        float x0 = left * w, y0 = kBarY * h;
-        float x1 = x0 + BarWidth(i) * w, y1 = y0 + kBarH * h;
-        left += BarWidth(i) + kBarGap;
-        if (i == which && rect) {
-            rect[0] = x0, rect[1] = y0, rect[2] = x1, rect[3] = y1;
-            return i;
-        }
-        if (which < 0 && x >= x0 && x <= x1 && y >= y0 && y <= y1) return i;
-    }
-    return -1;
-}
 
 void ApplyPreset(size_t i) {
     g_preset = i;
@@ -815,6 +786,7 @@ void CloseEditor(bool keep) {
     }
     g_selected = -1;
     g_editing = false;
+    host::ShowLayoutBar(false);
 }
 
 // the button under a point, kButtonCount for none
@@ -870,33 +842,9 @@ void Recount() {
 
 void Resize(size_t i, float r) { g_layout[i].r = std::clamp(r, kMinRadius, kMaxRadius); }
 
-// the editor: a touch on the bar resets, resizes the picked control, cancels or saves; a second finger while one
-// drags a control pinches it bigger or smaller; on a control picks it up to move it, anywhere else lets go of the pick
+// the editor (its bar is LayoutBar.java's): a second finger while one drags a control pinches it bigger or smaller; on
+// a control picks it up to move it, anywhere else lets go of the pick
 void EditDown(Finger& f, float x, float y) {
-    int bar = BarAt(x, y);
-    switch (bar) {
-        case kBarReset:
-            ApplyPreset(g_preset);
-            return;
-        case kBarSmaller:
-        case kBarBigger:
-            if (g_selected >= 0) {
-                float r = g_layout[size_t(g_selected)].r;
-                Resize(size_t(g_selected), bar == kBarBigger ? r * kSizeStep : r / kSizeStep);
-            }
-            return;
-        case kBarHide:
-            if (Hideable(g_selected)) g_layout[size_t(g_selected)].hidden ^= true;
-            return;
-        case kBarCancel:
-            CloseEditor(false);
-            return;
-        case kBarDone:
-            CloseEditor(true);
-            return;
-        default:
-            break;
-    }
     for (const Finger& d : g_fingers) {
         if (d.role != Role::Drag) continue;
         // the span between the fingers and the control's size as the pinch began
@@ -1371,11 +1319,17 @@ ImU32 Fade(int r, int g, int b, int a) { return IM_COL32(r, g, b, int(float(a) *
 // Each image is a cell wide and sits at its bottom, so a button's circle is the cell's width across
 
 enum SkinPart : int { kFire, kAim, kMode, kReload, kCrouch, kMelee, kUse, kGrenade, kWeapon, kHealth, kObjectives,
-                      kPause, kGyroPart, kBackPart, kSuppressor, kStickBase, kStickKnob, kSkinParts, kNoPart = -1 };
+                      kPause, kGyroPart, kBackPart, kSuppressor, kStickBase, kStickKnob, kSkinParts, kNoPart = -1,
+                      // the same for either set, in a row LoadSkin adds under both: the settings gear and the scope's
+                      // zoom levels (skins/gear.png, zoom_x2.png, zoom_x5.png)
+                      kGearPart = 2 * kSkinParts + 2, kZoomX2Part, kZoomX5Part, kExtraEnd };
 constexpr float kSkinCellW = 192, kSkinCellH = 209;
 constexpr int kSkinColumns = 6;
 constexpr const char* kSkinFile = "skins/buttons.png";  // in the APK's assets
+// a cell's size each, in kGearPart's order
+constexpr const char* kExtraFiles[kExtraEnd - kGearPart] = {"skins/gear.png", "skins/zoom_x2.png", "skins/zoom_x5.png"};
 ImTextureID g_skin_texture = nullptr;  // render thread
+bool g_extra_skin[kExtraEnd - kGearPart] = {};  // render thread: that image is in the atlas
 float g_skin_w = 1, g_skin_h = 1;      // the atlas, pixels
 constexpr ImU32 kSkinInk = IM_COL32(178, 190, 170, 255);  // the skin's light grey green, for the icons it has none of
 
@@ -1396,6 +1350,12 @@ SkinPart PartOf(Icon icon) {
         case Icon::Gyro: return kGyroPart;
         case Icon::Back: return kBackPart;
         case Icon::Suppressor: return kSuppressor;
+        case Icon::Gear: return g_extra_skin[0] ? kGearPart : kNoPart;
+        // the scope's level, as DrawIcon's: the editor shows X2
+        case Icon::Zoom: {
+            SkinPart part = !g_editing && game::g_zoom < kScopeX5 ? kZoomX5Part : kZoomX2Part;
+            return g_extra_skin[part - kGearPart] ? part : kNoPart;
+        }
         default: return kNoPart;
     }
 }
@@ -1405,7 +1365,7 @@ bool Skinned() { return g_skin != kClassic && g_skin_texture; }
 
 // a part of the skin in use, its circle of radius r about c
 void SkinImage(ImDrawList* dl, SkinPart part, ImVec2 c, float r, ImU32 tint) {
-    int i = int(g_skin == kClean ? kSkinParts : 0) + part;
+    int i = part >= kGearPart ? part : int(g_skin == kClean ? kSkinParts : 0) + part;
     float u = float(i % kSkinColumns) * kSkinCellW, v = float(i / kSkinColumns) * kSkinCellH;
     float top = c.y + r - 2 * r * kSkinCellH / kSkinCellW;
     dl->AddImage(g_skin_texture, ImVec2(c.x - r, top), ImVec2(c.x + r, c.y + r), ImVec2(u / g_skin_w, v / g_skin_h),
@@ -1445,33 +1405,6 @@ void DrawStick(ImDrawList* dl, float th) {
 }
 
 // a text centred on a point, its height a share of the screen's
-void CentredText(ImDrawList* dl, ImVec2 at, float size, ImU32 colour, const char* text) {
-    ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0, text);
-    dl->AddText(ImGui::GetFont(), size, ImVec2(at.x - ts.x / 2, at.y - ts.y / 2), colour, text);
-}
-
-// the editor's bar, drawn as the controls are: Reset, Cancel, Done, and what to do under it
-void DrawEditorBar(ImDrawList* dl, float th) {
-    float h = Height();
-    for (int i = 0; i < kBarCount; i++) {
-        float r[4];
-        BarAt(0, 0, r, i);
-        bool done = i == kBarDone;
-        bool size = i == kBarSmaller || i == kBarBigger;
-        // - and + wait for a control to be picked, hide for one that can be
-        int alpha = (size && g_selected < 0) || (i == kBarHide && !Hideable(g_selected)) ? 90 : 240;
-        dl->AddRectFilled(ImVec2(r[0], r[1]), ImVec2(r[2], r[3]),
-                          done ? IM_COL32(150, 115, 45, 235) : IM_COL32(20, 18, 14, 225), h * 0.015f);
-        dl->AddRect(ImVec2(r[0], r[1]), ImVec2(r[2], r[3]), IM_COL32(220, 180, 100, alpha), h * 0.015f, 0, th * 0.7f);
-        CentredText(dl, ImVec2((r[0] + r[2]) / 2, (r[1] + r[3]) / 2), h * (size ? 0.06f : 0.042f),
-                    IM_COL32(255, 255, 255, alpha), app::Ui(BarLabel(i)).c_str());
-    }
-    CentredText(dl, ImVec2(Width() / 2, (kBarY + kBarH + 0.05f) * h), h * 0.036f, IM_COL32(255, 255, 255, 220),
-                app::Ui("DRAG TO MOVE, PINCH OR - + TO RESIZE").c_str());
-    CentredText(dl, ImVec2(Width() / 2, (kBarY + kBarH + 0.1f) * h), h * 0.036f, IM_COL32(255, 255, 255, 220),
-                app::Ui("TAP A CONTROL, THEN HIDE OR SHOW").c_str());
-}
-
 }  // namespace
 
 void Draw() {
@@ -1528,7 +1461,6 @@ void Draw() {
             ImVec2 at(g_layout[kStick].x * Width(), g_layout[kStick].y * h);
             dl->AddCircle(at, Radius(kStick) + th * 2, IM_COL32(255, 200, 60, 255), 64, th * 1.5f);
         }
-        DrawEditorBar(dl, th);
     }
 }
 
@@ -1623,12 +1555,13 @@ void StepStickMode(int) {
     SaveLayout();
 }
 
-bool LoadSkin(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
-    SDL_Surface* png = SDL_LoadPNG(kSkinFile);
+// one of the APK's PNGs as R G B A rows
+static bool LoadPng(const char* file, std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
+    SDL_Surface* png = SDL_LoadPNG(file);
     SDL_Surface* s = png ? SDL_ConvertSurface(png, SDL_PIXELFORMAT_ABGR8888) : nullptr;  // R G B A in memory
     SDL_DestroySurface(png);
     if (!s) {
-        LOGE("touch: %s: %s", kSkinFile, SDL_GetError());
+        LOGE("touch: %s: %s", file, SDL_GetError());
         return false;
     }
     w = uint32_t(s->w);
@@ -1637,6 +1570,32 @@ bool LoadSkin(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
     for (uint32_t y = 0; y < h; y++)
         std::memcpy(&rgba[size_t(y) * w * 4], static_cast<const uint8_t*>(s->pixels) + size_t(y) * s->pitch, size_t(w) * 4);
     SDL_DestroySurface(s);
+    return true;
+}
+
+bool LoadSkin(std::vector<uint8_t>& rgba, uint32_t& w, uint32_t& h) {
+    if (!LoadPng(kSkinFile, rgba, w, h)) return false;
+    // the extra images into their cells, each sat at its cell's bottom as the others: the atlas grows by the row
+    // they need, cleared first
+    const uint32_t cw = uint32_t(kSkinCellW), ch = uint32_t(kSkinCellH);
+    if (w >= kSkinColumns * cw) {
+        uint32_t row = (kGearPart / kSkinColumns) * ch;
+        if (h < row + ch) {
+            rgba.resize(size_t(w) * (row + ch) * 4, 0);
+            h = row + ch;
+        }
+        std::fill(rgba.begin() + size_t(row) * w * 4, rgba.begin() + size_t(row + ch) * w * 4, 0);
+        for (int k = 0; k < kExtraEnd - kGearPart; k++) {
+            std::vector<uint8_t> img;
+            uint32_t iw = 0, ih = 0;
+            if (!LoadPng(kExtraFiles[k], img, iw, ih) || iw > cw || ih > ch) continue;
+            int part = kGearPart + k;
+            uint32_t x0 = (part % kSkinColumns) * cw + (cw - iw) / 2, y0 = (part / kSkinColumns) * ch + ch - ih;
+            for (uint32_t y = 0; y < ih; y++)
+                std::memcpy(&rgba[(size_t(y0 + y) * w + x0) * 4], &img[size_t(y) * iw * 4], size_t(iw) * 4);
+            g_extra_skin[k] = true;
+        }
+    }
     g_skin_w = float(w);
     g_skin_h = float(h);
     return true;
@@ -1653,6 +1612,47 @@ void EditLayout() {
     g_cursor_down = false;
     Recount();
     OpenEditor();
+}
+
+// the bar's buttons (LayoutBar.java), UI thread
+void EditorAction(int action) {
+    std::lock_guard lock(g_lock);
+    if (!g_editing) return;
+    switch (action) {
+        case kEditReset:
+            ApplyPreset(g_preset);
+            break;
+        case kEditSmaller:
+        case kEditBigger:
+            if (g_selected >= 0) {
+                float r = g_layout[size_t(g_selected)].r;
+                Resize(size_t(g_selected), action == kEditBigger ? r * kSizeStep : r / kSizeStep);
+            }
+            break;
+        case kEditHide:
+            if (Hideable(g_selected)) g_layout[size_t(g_selected)].hidden ^= true;
+            break;
+        case kEditCancel:
+            CloseEditor(false);
+            break;
+        case kEditDone:
+            CloseEditor(true);
+            break;
+        default:
+            break;
+    }
+}
+
+bool EditorState(std::string& picked, bool& hideable, bool& hidden) {
+    std::lock_guard lock(g_lock);
+    picked.clear();
+    hideable = hidden = false;
+    if (!g_editing) return false;
+    if (g_selected == int(kStick)) picked = "Stick";
+    else if (g_selected >= 0 && size_t(g_selected) < kButtonCount) picked = kButtons[size_t(g_selected)].label;
+    hideable = Hideable(g_selected);
+    hidden = hideable && g_layout[size_t(g_selected)].hidden;
+    return true;
 }
 
 void AddLook(float dx, float dy) {

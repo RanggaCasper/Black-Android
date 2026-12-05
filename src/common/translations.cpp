@@ -175,6 +175,7 @@ constexpr Entry kEntries[] = {
     {"THROW GRENADE", {u"Lancer une grenade", u"Granate werfen", u"Lancia granata", u"Lanzar granada", u"Lempar granat"}},
     {"CHANGE WEAPON UP", {u"Arme suivante", u"Nächste Waffe", u"Arma successiva", u"Arma siguiente", u"Senjata berikutnya"}},
     {"CHANGE WEAPON DOWN", {u"Arme précédente", u"Vorige Waffe", u"Arma precedente", u"Arma anterior", u"Senjata sebelumnya"}},
+    {"START A LEVEL TO GIVE WEAPONS", {u"Lancez un niveau pour donner des armes", u"Starte ein Level, um Waffen zu geben", u"Avvia un livello per dare le armi", u"Empieza un nivel para dar armas", u"Masuk ke level dulu untuk memberi senjata"}},
     {"TOGGLE SUPPRESSOR", {u"Mettre / retirer le silencieux", u"Schalldämpfer an / ab", u"Monta / smonta silenziatore", u"Poner / quitar silenciador", u"Pasang / lepas peredam"}},
     {"FIRING MODE / SCOPE ZOOM", {u"Mode de tir / zoom de la lunette", u"Feuermodus / Zielfernrohr-Zoom", u"Modalità di fuoco / Zoom mirino", u"Modo de disparo / Zoom de la mira", u"Mode tembak / zoom teropong"}},
     {"HEALTH PACK", {u"Trousse de soins", u"Medipack", u"Kit medico", u"Botiquín", u"Kotak medis"}},
