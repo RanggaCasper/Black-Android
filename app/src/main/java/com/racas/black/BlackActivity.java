@@ -17,8 +17,10 @@ import android.view.InputEvent;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.widget.RelativeLayout;
 import android.widget.Toast;
 
 import java.io.File;
@@ -43,6 +45,8 @@ public class BlackActivity extends SDLActivity {
     private final GameImporter importer = new GameImporter(this);
     private boolean importing;  // the file picker or the copy is up: nothing else is asked meanwhile
     private boolean checking;   // a check asked from the menu is under way
+    private ModMenu menu;       // the mod menu over the game, made the first time it opens
+    private LayoutBar layoutBar;  // the touch layout editor's bar, made the first time the editor opens
 
     @Override
     protected String[] getLibraries() {
@@ -88,8 +92,48 @@ public class BlackActivity extends SDLActivity {
                 && !SDLControllerManager.isDeviceSDLJoystick(e.getDeviceId());
     }
 
+    // native/menu_bridge.cpp's app::SetMenu, from any thread: the gear, F10, the menu's own Back
+    public void showMenu(boolean show) {
+        runOnUiThread(() -> {
+            if (show) {
+                if (menu == null) {
+                    if (mLayout == null) return;
+                    menu = new ModMenu(this);
+                    mLayout.addView(menu, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT));
+                }
+                menu.open();
+            } else if (menu != null) {
+                menu.close();
+            }
+        });
+    }
+
+    // native/touch.cpp's layout editor opened or closed, from any thread: its bar at the top of the screen
+    public void showLayoutBar(boolean show) {
+        runOnUiThread(() -> {
+            if (show) {
+                if (layoutBar == null) {
+                    if (mLayout == null) return;
+                    layoutBar = new LayoutBar(this);
+                    RelativeLayout.LayoutParams lp = new RelativeLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.addRule(RelativeLayout.CENTER_HORIZONTAL);
+                    lp.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+                    lp.topMargin = (int) (getResources().getDisplayMetrics().heightPixels * 0.12f);
+                    mLayout.addView(layoutBar, lp);
+                }
+                layoutBar.show();
+            } else if (layoutBar != null) {
+                layoutBar.hide();
+            }
+        });
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        // the mod menu's keys before SDL or a loose controller sees them
+        if (menu != null && menu.isOpen() && menu.onKey(e)) return true;
         boolean pad = KeyEvent.isGamepadButton(e.getKeyCode()) || (e.getKeyCode() >= KeyEvent.KEYCODE_DPAD_UP
                 && e.getKeyCode() <= KeyEvent.KEYCODE_DPAD_RIGHT);
         if (pad && loose(e, InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_JOYSTICK)) {
@@ -346,6 +390,10 @@ public class BlackActivity extends SDLActivity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (SettingsBackup.handles(requestCode)) {
+            SettingsBackup.result(this, requestCode, resultCode, data);
+            return;
+        }
         if (requestCode != GameImporter.REQUEST) {
             super.onActivityResult(requestCode, resultCode, data);
             return;

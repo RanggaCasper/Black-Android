@@ -26,11 +26,32 @@ struct Reverb {
             uint32_t back = delay < size ? delay : delay % size;
             return s[w >= back ? w - back : w + size - back];
         }
+        // the DSP's words saturate at full scale: a loop that rings up stays at it, and a NaN goes silent
         void Put(float x) {
-            s[w] = x;
+            s[w] = x > 1 ? 1 : x < -1 ? -1 : x == x ? x : 0;
             if (++w == s.size()) w = 0;
         }
     };
+    // A Schroeder allpass: every frequency through at the same level, the timing smeared over its delay
+    struct Allpass {
+        std::vector<float> s;
+        uint32_t w = 0;
+        float g = 0;
+        Allpass(uint32_t delay, float gain) : s(delay, 0.0f), g(gain) {}
+        float Run(float x) {
+            float d = s[w];
+            float v = x + g * d + 1e-20f;  // the offset keeps silence out of denormals
+            s[w] = v;
+            if (++w == s.size()) w = 0;
+            return d - g * v;
+        }
+    };
+    // The core's loops are four delays of 58 to 103 ms with nothing ahead of them to spread a sound: a click (a
+    // reload, a weapon switch, a fire mode) comes back as clicks a loop apart, the tail crackles instead of washing.
+    // Allpasses ahead of the core and in each loop smear each echo into its neighbours, as reverbs do; the decay and
+    // the levels stay the I3DL2 listener's. Delays in 24 kHz samples, prime so their echoes never line up
+    Allpass in_diffuse[4] = {{113, 0.75f}, {83, 0.75f}, {307, 0.625f}, {227, 0.625f}};
+    Allpass loop_diffuse[4] = {{541, 0.5f}, {457, 0.5f}, {619, 0.5f}, {733, 0.5f}};
     struct Params {
         uint32_t refl;
         uint32_t tap[4];
@@ -56,7 +77,10 @@ struct Reverb {
     bool pending = false;
     float fade = 1;
     float held[4] = {};
+    float last[4] = {};
+    float pair = 0;  // the first 48 kHz sample of the pair the core takes next
     uint32_t tick = 0;
+    float set[12] = {};  // the listener last set
 
     Reverb() {
         for (int i = 0; i < 14; i++) line[i].s.assign(kLen[i], 0.0f);
@@ -78,6 +102,10 @@ struct Reverb {
     }
     // DSI3DL2LISTENER as 12 floats, the library's own conversion
     void Set(const float* p) {
+        // the game sets the same room again and again: each change fades the reverb out and in, so a resend would
+        // duck it for nothing, a crackle under every sound it comes with
+        if (on && std::equal(p, p + 12, set)) return;
+        std::copy(p, p + 12, set);
         static const float kGain[4] = {0.57f, 0.52f, 0.54f, 0.6f};
         static const float kTap[4] = {0.1052f, 0.0673f, 0.1737f, 0.2404f};
         static const float kComb[4] = {0.2469f, 0.2209f, 0.2311f, 0.2608f};
@@ -114,7 +142,8 @@ struct Reverb {
             q.tap[k] = tap(refl + al(int(rev * kTap[k])));
             q.in[k] = tap(refl + al(rev) + kInput[k]);
             q.comb[k] = tap(std::min(al(int((p[8] * kComb[k] + kCombBase[k]) * 24000)), kLen[4 + k] - 1));
-            q.loop_lp[k] = loop(kLen[8 + k]);
+            // the loop's allpass lengthens it: its loss counts the allpass's delay too, the decay stays the listener's
+            q.loop_lp[k] = loop(kLen[8 + k] + int(loop_diffuse[k].s.size()));
             // echo times count from the input, a stage of the chain holds 250 ms
             int a = al(int(f * kChain[k] * 24000));
             int b = al(int(f * kChain[4 + k] * 24000));
@@ -166,7 +195,7 @@ struct Reverb {
         for (int j = 0; j < 4; j++) {
             o[j] = q.early[j] * e[j] + q.late * u[j] + q.late * 0.5f * (j < 2 ? ea : eb);
             l[4 + j].Put(e[j]);
-            l[8 + j].Put(q.loop_lp[j].Run(u[j] - 0.5f * sum + q.cross * (sa + sb)));
+            l[8 + j].Put(loop_diffuse[j].Run(q.loop_lp[j].Run(u[j] - 0.5f * sum + q.cross * (sa + sb))));
         }
         l[0].Put(x);
         for (int k = 0; k < 3; k++) l[k + 1].Put(q.chain_lp[k].Run(c[k * 2 + 1]));
@@ -185,19 +214,29 @@ struct Reverb {
         pending = false;
         fade = 0;
     }
-    // adds the reverb of the 48 kHz send to the front and back pairs
+    // adds the reverb of the 48 kHz send to the front and back pairs. The core runs at 24 kHz on each pair of 48 kHz
+    // frames: it takes their mean, not one of them, and its output is drawn as a line between its samples, not held
+    // for two frames. Either way the 24 kHz steps alias, a rasp on every sharp sound sent to the reverb
     void Run(const float* send, float* out, uint32_t frames) {
         static const audio::Speaker kOut[4] = {audio::FrontLeft, audio::FrontRight, audio::BackLeft, audio::BackRight};
         for (uint32_t i = 0; on && i < frames; i++) {
             float x = now.in_lp.Run(send[i] * 0.5f);
-            float o[4];
-            // the core runs at 24 kHz, every other 48 kHz frame
+            float* frame = out + i * audio::kChannels;
             if (!(tick++ & 1)) {
-                UpdateFade();
-                Frame(x, o);
-                for (int k = 0; k < 4; k++) held[k] = o[k] * fade;
+                pair = x;
+                for (int k = 0; k < 4; k++) frame[kOut[k]] += held[k];
+                continue;
             }
-            for (int k = 0; k < 4; k++) out[i * audio::kChannels + kOut[k]] += held[k];
+            float o[4];
+            UpdateFade();
+            float in = 0.5f * (pair + x);
+            for (Allpass& a : in_diffuse) in = a.Run(in);
+            Frame(in, o);
+            for (int k = 0; k < 4; k++) {
+                last[k] = held[k];
+                held[k] = o[k] * fade;
+                frame[kOut[k]] += 0.5f * (last[k] + held[k]);
+            }
         }
     }
 };

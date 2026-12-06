@@ -8,6 +8,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "game/weapons.h"
 
 namespace game {
 
@@ -19,6 +20,7 @@ void Pad(int port, input::Pad& pad) {
     if (port == 0) pad.connected = true;
     if (app::MenuOpen()) pad = input::Pad{.connected = pad.connected};
     else if (port == 0) input::Keyboard(pad);
+    if (port == 0) weapons::SuppressorButton(pad.analog[3] > 0x20);
 }
 
 // no vibration while the keyboard and mouse are in use
@@ -122,7 +124,12 @@ const app::GameInfo app::kGame = {
                 {"unlock_levels", &game::Opt().unlock_levels, nullptr},
                 {"unlock_black_ops", &game::Opt().unlock_black_ops, nullptr},
                 {"esp", &game::Opt().esp, nullptr},
-                {"aimbot", &game::Opt().aimbot, nullptr}},
+                {"esp_box", &game::Opt().esp_box, nullptr},
+                {"esp_size", nullptr, &game::Opt().esp_size},
+                {"enemy_bars", nullptr, &game::Opt().enemy_bars},
+                {"aimbot", &game::Opt().aimbot, nullptr},
+                {"aim_assist", nullptr, &game::Opt().aim_assist},
+                {"effects_off", nullptr, &game::Opt().effects_off}},
     .load = game::Load,
     .save = game::Save,
     .init = game::Init,

@@ -21,5 +21,7 @@ View Current();      // any thread
 void Give(int type);  // any thread: done on the game thread's next tick
 void FillAmmo();      // any thread: both slots' ammunition to full
 void FillMedkits();    // any thread: the medkits to the game's maximum
+void AddSuppressor();  // any thread: the weapon in hand's suppressor on or off with the game's animation
+void SuppressorButton(bool down);  // input thread: the game's suppressor button (the pad's Y) as the game reads it
 
 }  // namespace weapons

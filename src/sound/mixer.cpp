@@ -198,6 +198,13 @@ void PlaceBin(uint32_t bin, float x, float g[kOuts]) {
     g[to] = std::max(g[to], x);
 }
 
+// The first person sounds (a reload, a weapon switch, a fire mode) are mono voices that list the reverb bin muted,
+// played straight on the front pair (bins 0, 1, 11 and 12). They are sent at full level, as the shots are: in a
+// tunnel or a room they echo as the shots do, where the game mutes the room nothing echoes. Music is stereo and stays
+// dry
+constexpr float kDrySend = 1.0f;
+constexpr uint32_t kReverbBin = 11;
+
 // Gain of each row on host left and right and into the reverb.
 // Rows are the voice's channels, or the two ears and the voice itself for a mono 3D voice. A hardware voice
 // holds two channels and owns a run of slots, which alternate between them.
@@ -216,6 +223,9 @@ Gains Levels(const Voice& v, const Place& at) {
         speakers |= speaker && v.bin_mb[b] > -10000;
     }
     Gains g;
+    bool sent = false;
+    bool listed = false;  // the voice lists the reverb bin
+    float in_game[kRows] = {};  // the loudest speaker bin of each row
     for (uint32_t c = 0; c < v.channels && c < 2; c++) {
         for (uint32_t s = c; s < per && s < n; s += step) {
             uint32_t b = bin[s];
@@ -223,8 +233,11 @@ Gains Levels(const Voice& v, const Place& at) {
             uint32_t r = RowOf(at, v, c, b);
             if (kSends >> b & 1) {
                 g.send[r] += std::ldexp(x, -g_bin_headroom[b]);
+                sent |= v.bin_mb[b] > -10000;
+                listed = true;
                 continue;
             }
+            if (b < 6 || SpeakerCopy(b)) in_game[r] = std::max(in_game[r], x);
             if (speakers && b > 9 && !SpeakerCopy(b)) continue;  // other effect sends
             float* row = g.out[r];
             if (speakers) {
@@ -236,6 +249,8 @@ Gains Levels(const Voice& v, const Place& at) {
             row[audio::FrontRight] = std::max(row[audio::FrontRight], x);
         }
     }
+    if (listed && !sent && v.channels == 1)
+        for (uint32_t r = 0; r < kRows; r++) g.send[r] += std::ldexp(in_game[r] * kDrySend, -g_bin_headroom[kReverbBin]);
     // a sound placed at NaN goes silent alone; its NaN gain would silence the whole mix
     for (uint32_t r = 0; r < kRows; r++) {
         for (uint32_t o = 0; o < kOuts; o++)

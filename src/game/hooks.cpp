@@ -2,12 +2,14 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <thread>
 
 #include "app/app.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "core/input.h"
+#include "game/effects.h"
 #include "game/layout.h"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
@@ -21,7 +23,8 @@ void ViewScale(float xy);
 }
 
 namespace game {
-void EspCamera();  // esp.cpp
+void EspCamera();             // esp.cpp
+void EspTick(X86Context& ctx);  // esp.cpp: the enemy health bars, a frame
 }
 
 namespace {
@@ -146,6 +149,7 @@ X86_FUNC(sub_001F9130) { Return(ctx, ctx.eax, 1); }
 void WeaponsTick(X86Context& ctx);  // weapons.cpp: the weapons page's requests
 void MenuTick(X86Context& ctx, uint8_t*) {
     WeaponsTick(ctx);
+    game::EspTick(ctx);
     using clock = std::chrono::steady_clock;
     static clock::time_point last;
     static float carry;
@@ -242,12 +246,67 @@ static uint32_t Follow(uint32_t matrix, uint32_t owner, bool axes) {
 
 constexpr uint32_t kEffectOwner = 0x44;
 
+// VISUAL EFFECTS' MUZZLE FLASH: a matrix that puts what is drawn with it far below the level, out of every view
+static uint32_t Nowhere() {
+    static uint32_t zero = [] {
+        uint32_t m = mem::AllocSystem(64, 16);
+        std::memset(HostPtr(m), 0, 64);
+        G<float>(m + 60) = 1;
+        return m;
+    }();
+    return zero;
+}
+// an effect that follows or starts at a gun's muzzle, its locator 5 (ecx at both hooks). Not locator 0 as well: that
+// is any object's root, a prop's fire's too
+constexpr uint32_t kMuzzleLocator = 5;
+static bool MuzzleCut(uint32_t locator) {
+    return locator == kMuzzleLocator && effects::Prune(effects::kMuzzleFlash);
+}
+
 // the muzzle flash sprite, drawn with the matrix
-void FlashSprite(X86Context& ctx, uint8_t*) { ctx.eax = Follow(ctx.eax, Player(), true); }
+void FlashSprite(X86Context& ctx, uint8_t*) {
+    if (effects::Prune(effects::kMuzzleFlash)) {
+        ctx.eax = Nowhere();
+        return;
+    }
+    ctx.eax = Follow(ctx.eax, Player(), true);
+}
 // effects that follow a locator of their owner (edi)
-void GunEffect(X86Context& ctx, uint8_t*) { ctx.eax = Follow(ctx.eax, ctx.edi, false); }
+void GunEffect(X86Context& ctx, uint8_t*) {
+    if (MuzzleCut(ctx.ecx)) {
+        ctx.eax = Nowhere();
+        return;
+    }
+    ctx.eax = Follow(ctx.eax, ctx.edi, false);
+}
 // effects that start at one
-void GunEffectStart(X86Context& ctx, uint8_t*) { ctx.edx = Follow(ctx.edx, R32(ctx.ebx + kEffectOwner), false); }
+void GunEffectStart(X86Context& ctx, uint8_t*) {
+    if (MuzzleCut(ctx.ecx)) {
+        ctx.edx = Nowhere();
+        return;
+    }
+    ctx.edx = Follow(ctx.edx, R32(ctx.ebx + kEffectOwner), false);
+}
+
+// the player's muzzle flash mesh (no stack arguments): left out with the sprite
+X86_EXTERN_FUNC(__imp__sub_0016B1E0);
+X86_FUNC(sub_0016B1E0) {
+    if (effects::Prune(effects::kMuzzleFlash)) {
+        ctx.esp += 4;  // the return address: it takes nothing on the stack
+        return;
+    }
+    __imp__sub_0016B1E0(ctx, base);
+}
+
+// VISUAL EFFECTS' BULLET TRACERS: a missed bullet's tracer (eax and the stack where it starts and ends), not drawn
+X86_EXTERN_FUNC(__imp__sub_00168E20);
+X86_FUNC(sub_00168E20) {
+    if (effects::Prune(effects::kBulletFx)) {
+        ctx.esp += 12;  // the return address and the two points
+        return;
+    }
+    __imp__sub_00168E20(ctx, base);
+}
 
 // bullet and its shot
 constexpr uint32_t kBulletShot = 0x70;
@@ -301,6 +360,9 @@ void SwayEnd(X86Context&, uint8_t*) {
     for (int i = 0; i < 2; i++) G<float>(g_sway + i * 4) = g_sway_share[i];
     g_sway = 0;
 }
+
+// The player's move speed eases to the stick's by at most a fixed step a frame: the step of a frame at 30
+void MoveEase(X86Context& ctx, uint8_t*) { ctx.xmm[1].f[0] *= FrameShare(); }
 
 static float Dt() { return G<float>(R32(kWorld) + kTimerDt); }
 
@@ -481,7 +543,9 @@ void PhysicsTime(X86Context&, uint8_t*) {
     static float ticks;
     float& now = G<float>(world + kPhysicsRestLimit);
     if (now != written) limit = now;
-    now = written = limit * share * share;
+    // VISUAL EFFECTS' FULL PHYSICS off: a body slower than three times the limit rests, the solver idle sooner
+    float sleep = effects::Prune(effects::kFastPhysicsSleep) ? 3.0f : 1.0f;
+    now = written = limit * share * share * sleep;
     ticks += share;
     g_rest_tick = ticks >= 1;
     if (g_rest_tick) ticks -= 1;
@@ -547,6 +611,16 @@ X86_FUNC(sub_001690D0) {
 }
 bool ShardTick(X86Context&, uint8_t*) { return g_shard_tick; }
 
+// The sound manager counts its glass shard sound slots (0x2AB27C) and four timers down once a call, made for 30 calls
+// a second: they count once a game frame, or shard sounds pile up at high frame rates
+bool SoundCountdownTick(X86Context&, uint8_t*) {
+    static float ticks;
+    ticks += FrameShare();
+    if (ticks < 1) return false;
+    ticks -= 1;
+    return true;
+}
+
 // xmm1 the gain of a shard's turn a frame
 void ShardSpinGain(X86Context& ctx, uint8_t*) { ctx.xmm[1].f[0] *= FrameShare(); }
 
@@ -564,11 +638,14 @@ void ShardStep(X86Context& ctx, uint8_t*) {
 // LOD and draw distances reach this many times farther: each compare sees a distance that much shorter or a
 // limit that much longer. Characters, props, pickups, ground cover, particles and bullet holes
 static float Reach() { return float(std::clamp(game::Opt().draw_distance, 1u, 8u)); }
+// VISUAL EFFECTS' FULL DETAIL LOD off: far props and bullet-hole decals cut under the game's reach. Characters keep
+// Reach(), so an enemy is never culled early
+static float LodReach(float lod) { return effects::Prune(effects::kAggressiveLod) ? lod : Reach(); }
 void DistanceShorter(X86Context& ctx, uint8_t*) { ctx.xmm[0].f[0] /= Reach(); }
-void DistanceShorterSquared(X86Context& ctx, uint8_t*) { ctx.xmm[0].f[0] /= Reach() * Reach(); }
+void DistanceShorterSquared(X86Context& ctx, uint8_t*) { ctx.xmm[0].f[0] /= LodReach(0.6f) * LodReach(0.6f); }
 void LimitLonger(X86Context& ctx, uint8_t*) { ctx.xmm[0].f[0] *= Reach(); }
 void CharacterDetail(X86Context& ctx, uint8_t*) { ctx.xmm[1].f[0] /= Reach(); }
-void PropLimit(X86Context& ctx, uint8_t*) { ctx.xmm[2].f[0] *= Reach() * Reach(); }
+void PropLimit(X86Context& ctx, uint8_t*) { ctx.xmm[2].f[0] *= LodReach(0.55f) * LodReach(0.55f); }
 constexpr uint32_t kParticleFarCut = 0xC4;
 constexpr uint32_t kCameraFarCut = 0x88;
 
@@ -587,6 +664,11 @@ constexpr uint32_t kPatchDistance = 4;
 
 // ebx the ground cover, 63 patches a frame: full, a nearer patch replaces the farthest
 void GroundCoverFull(X86Context& ctx, uint8_t*) {
+    // VISUAL EFFECTS' GRASS AND BUSHES: the list always full (the cmp eax, 63 after), no patch goes in
+    if (effects::Prune(effects::kGroundCover)) {
+        ctx.eax = kPatchCount;
+        return;
+    }
     if (ctx.eax < kPatchCount || game::Opt().draw_distance <= 1) return;
     uint32_t list = ctx.ebx + kCoverPatches;
     uint32_t last = list;
@@ -615,7 +697,9 @@ void DrawListRoom(X86Context&, uint8_t*) {
 }
 
 // reload animations start the screen blur
-bool ReloadBlur(X86Context&, uint8_t*) { return game::Opt().reload_blur; }
+bool ReloadBlur(X86Context&, uint8_t*) {
+    return game::Opt().reload_blur && !effects::Prune(effects::kScreenBlur);
+}
 
 // the blur holds for the animation's frames times the last frame's time: frames of the game's frame rate instead
 constexpr uint32_t kAnimationFrames = 0x1C;
