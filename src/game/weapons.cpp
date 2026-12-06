@@ -159,14 +159,6 @@ bool SuppSupportedCode(const std::string& code) {
     return g_supp_codes.count(code) != 0;
 }
 
-// Every type the game has no suppressor for (no Y) gets a "+ Suppressor" entry in the second group, a permanent one, never
-// forced on a pickup or a drop (g_supp_codes is the only list those use). Tested in game: the sound is a suppressed one
-// for all of them, the muzzle effect changes too except for these two, where only the sound changes.
-bool SoundOnlyCode(const std::string& code) {
-    static const std::set<std::string> only = {"RPG", "GRL"};
-    return only.count(code) != 0;
-}
-
 // does `type` of this manager's table take a suppressor?
 bool SuppSupportedType(uint32_t manager, int type) {
     uint32_t table = manager ? R32(manager) : 0;
@@ -432,26 +424,12 @@ void Refresh() {
         for (int t = 0; t < l.count; t++) {
             std::string name = Decode(EntryKey(l, t));
             if (name.empty()) continue;
-            bool plain = false, supp = false;
+            bool held = false;  // the panel gives each gun without a suppressor
             for (int i = 0; i < slots; i++)
-                if (uint32_t w = Slot(l, i))
-                    if (G<uint8_t>(w + kWeaponType) == t) (R32(w + kWeaponSuppressed) ? supp : plain) = true;
-            std::string code = CodeOf(name);
-            if (SuppSupportedCode(code)) {
-                // group 0: given without one, TOGGLE SUPPRESSOR (or Y) puts the game's own on and off
-                v.choices.push_back({Label(name), t, plain || supp, 0});
-            } else {
-                // the game has none for it: the plain gun, and in group 1 one with a permanent suppressor (0x100)
-                v.choices.push_back({Label(name), t, plain, 0});
-                bool sound_only = SoundOnlyCode(code);  // the star: only the sound changes
-                v.choices.push_back({Label(name) + " + Suppressor" + (sound_only ? " *" : ""), t | 0x100, supp, 1, sound_only});
-            }
+                if (uint32_t w = Slot(l, i)) held |= G<uint8_t>(w + kWeaponType) == t;
+            v.choices.push_back({Label(name), t, held});
         }
-        // the plain guns first, then the permanent suppressors
-        std::sort(v.choices.begin(), v.choices.end(), [](const auto& a, const auto& b) {
-            if (a.group != b.group) return a.group < b.group;
-            return a.label < b.label;
-        });
+        std::sort(v.choices.begin(), v.choices.end(), [](const auto& a, const auto& b) { return a.label < b.label; });
     }
     std::lock_guard<std::mutex> lock(g_lock);
     v.status = g_view.status;
