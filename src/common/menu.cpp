@@ -263,16 +263,15 @@ struct Credit {
 constexpr Credit kCredits[] = {
     {"CONTRIBUTORS", nullptr, nullptr},
     {"Rangga Casper", "ANDROID PORT", "https://github.com/RanggaCasper"},
-    {"DATFOOLDIVE", "ANY WEAPON IN ANY LEVEL", "https://github.com/datfooldive"},
+    {"DATFOOLDIVE", "FEATURES AND FIXES", "https://github.com/datfooldive"},
     {"BAGASROMADON", "BUTTON SKIN", "https://github.com/bagasromadon"},
     {"Zukiru", "HDR SHADER", nullptr},
     {"BUILT WITH", nullptr, nullptr},
-    {"XBOXXBE-RECOMP", "TGP482", nullptr},
+    {"XboxXBERecomp", "TGP482", nullptr},
     {"SDL3, GLSLANG, TOML++", "LIBRARIES", nullptr},
     {"DEAR IMGUI", "LIBRARY", nullptr},
     {"XEMU, CXBX-RELOADED", "REFERENCES", nullptr},
     {"LINKS", nullptr, nullptr},
-    {"YOUTUBE", "OPEN", "https://youtube.com/c/@RanggaCasper"},
     {"GITHUB", "OPEN", "https://github.com/RanggaCasper"},
     {"SUPPORT", "OPEN", "https://sociabuzz.com/racas/tribe"},
 };
@@ -802,6 +801,11 @@ bool rows::Enabled(const Row& row) {
         case kEspSize: return game::Opt().esp || game::Opt().esp_box;
         default: return true;
     }
+}
+
+bool rows::Plain(const Row& row) {
+    const Credit* c = row.kind == Kind::Value && row.id == kCredit ? CreditOf(row) : nullptr;
+    return c && !c->url;
 }
 
 bool rows::Opens(const Row& row) {

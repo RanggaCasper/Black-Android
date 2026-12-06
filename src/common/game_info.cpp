@@ -8,6 +8,7 @@
 #include "common/menu.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
+#include "game/weapons.h"
 
 namespace game {
 
@@ -19,6 +20,7 @@ void Pad(int port, input::Pad& pad) {
     if (port == 0) pad.connected = true;
     if (app::MenuOpen()) pad = input::Pad{.connected = pad.connected};
     else if (port == 0) input::Keyboard(pad);
+    if (port == 0) weapons::SuppressorButton(pad.analog[3] > 0x20);
 }
 
 // no vibration while the keyboard and mouse are in use

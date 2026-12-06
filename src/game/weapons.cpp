@@ -604,6 +604,8 @@ constexpr uint32_t kInvSuppressorAnim = 0x13;
 bool g_toggle_held = false;  // game thread: the weapon in hand attaches or detaches at the next player weapon update
 uint32_t g_toggled = 0;      // the weapon toggled, and whether it is to end up on
 bool g_toggle_on = false;
+std::set<uint32_t> g_ours;          // game thread: weapons the button gave a suppressor, the game's button may toggle
+std::atomic<bool> g_y_edge{false};  // the game's suppressor button (the pad's Y, triangle) went down
 
 bool Idle(const Level& l, uint32_t w) {
     return w && !R32(l.inventory + kInvRequest) && w == R32(l.inventory + kInvSwitchTo) && !R32(w + kWeaponAnim) &&
@@ -621,6 +623,35 @@ void DoSuppress() {
     g_applied[w] = type;
     g_toggled = w;
     g_toggle_on = !G<uint8_t>(w + kWeaponSuppressed);
+    g_toggle_held = true;
+    g_ours.insert(w);
+}
+
+// The game's suppressor button on a suppressor the menu put on: the game takes it only with a suppressor of its own
+// (one found in play), so a press it lets pass leaves the weapon as it was. A moment after the press, with the weapon
+// idle and unchanged, the toggle is ours: off whatever put it on, back on where ours was
+struct YPress {
+    bool pending = false;
+    double at = 0;
+    uint32_t weapon = 0;
+    bool on = false;
+} g_y;
+constexpr double kYWait = 0.3;  // seconds the game has to start its own attach or detach
+
+void TriangleFallback(const Level& l) {
+    uint32_t held = R32(l.inventory + kInvHeld);
+    if (g_y_edge.exchange(false) && held) g_y = {true, Seconds(), held, G<uint8_t>(held + kWeaponSuppressed) != 0};
+    if (!g_y.pending || Seconds() - g_y.at < kYWait) return;
+    if (held != g_y.weapon) return void(g_y.pending = false);
+    if (!Idle(l, held)) return;  // the game's own attach or detach runs
+    g_y.pending = false;
+    if ((G<uint8_t>(held + kWeaponSuppressed) != 0) != g_y.on || g_toggle_held || g_toggled) return;  // the game did it
+    int type = G<uint8_t>(held + kWeaponType);
+    if (type >= l.count || !SuppSupportedCode(CodeOf(Decode(EntryKey(l, type))))) return;
+    if (!g_y.on && !g_ours.count(held)) return;  // no suppressor to put on: the game's rule
+    g_applied[held] = type;
+    g_toggled = held;
+    g_toggle_on = !g_y.on;
     g_toggle_held = true;
 }
 
@@ -684,6 +715,11 @@ void Give(int type) { g_give = type; }
 void FillAmmo() { g_fill = true; }
 void FillMedkits() { g_medkits = true; }
 void AddSuppressor() { g_suppress = true; }
+void SuppressorButton(bool down) {
+    static bool was = false;
+    if (down && !was) g_y_edge = true;
+    was = down;
+}
 
 void SetAutoSuppressor(bool on) { g_auto_suppressor = on; }  // add its declaration to game/weapons.h
 
@@ -705,6 +741,7 @@ void WeaponsTick(X86Context& ctx) {
     if (ReadLevel(l)) {
         AutoSuppressor(l);
         SwapBack(l);
+        TriangleFallback(l);
         SettleToggle(l);
         PlaceGiven(l);
         FreeSetAside(ctx, l);
@@ -715,7 +752,33 @@ void WeaponsTick(X86Context& ctx) {
         g_free_later.clear();  // the level went: its weapons with it
         g_toggle_held = false;
         g_toggled = 0;
+        g_ours.clear();
+        g_y = {};
     }
+}
+
+// edx a magazine: a reload's refill (0x1BAF70). It puts the magazine's rounds back in the player's reserve, holds the
+// reserve to its type's most (0x288D04: 100 to 600) and takes a clip from it. A reserve FILL AMMUNITION raised past
+// that most is only spent, the clip less what was left in the magazine, up to kAmmoMax
+constexpr uint32_t kMagazineWeapon = 4;
+constexpr uint32_t kMagazineClip = 0x18;
+X86_EXTERN_FUNC(__imp__sub_001BAF70);
+X86_FUNC(sub_001BAF70) {
+    uint32_t magazine = ctx.edx;
+    uint16_t* reserve = nullptr;
+    Level l;
+    if (magazine && ReadLevel(l)) {
+        uint32_t weapon = R32(magazine + kMagazineWeapon), data = R32(magazine + kMagazineData);
+        uint32_t type = data ? R32(data + kDataAmmoType) : kAmmoTypes;
+        bool players = weapon && (Slot(l, 0) == weapon || Slot(l, 1) == weapon);
+        if (players && type < kAmmoTypes) reserve = &G<uint16_t>(l.inventory + type * 2);
+    }
+    uint32_t kept = reserve ? *reserve : 0, left = reserve ? G<uint16_t>(magazine + kMagazineClip) : 0;
+    __imp__sub_001BAF70(ctx, base);
+    if (!reserve) return;
+    uint32_t loaded = G<uint16_t>(magazine + kMagazineClip);
+    uint32_t want = std::min<uint32_t>(kept + left >= loaded ? kept + left - loaded : 0, kAmmoMax);
+    if (want > *reserve) *reserve = uint16_t(want);  // the game's own result when the reserve was under its most
 }
 
 // The player's weapon update (esi the player): the suppressor button's toggle is the controls' suppressor input, set

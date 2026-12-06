@@ -36,8 +36,11 @@ struct Tab {
 };
 constexpr Tab kTabs[] = {{4, "CHEATS"}, {7, "WEAPONS"}, {1, "TOUCH"}, {0, "GRAPHICS"}, {2, "GENERAL"}, {6, "EFFECTS"}};
 constexpr int kTouchPage = 1;
+constexpr int kGeneralPage = 2;
+constexpr int kCreditsPage = 5;  // the title menu's CREDITS
 
-// a tab's rows; the touch controls' page ends with the controller's sticks, as the panel had them
+// a tab's rows; the touch controls' page ends with the controller's sticks, as the panel had them, and the general
+// tab with the credits, their links opening as on the title menu's page
 std::vector<Row> TabRows(int tab) {
     std::vector<Row> out;
     if (tab < 0 || tab >= int(std::size(kTabs))) return out;
@@ -49,6 +52,8 @@ std::vector<Row> TabRows(int tab) {
         list = app::rows::Controller(&n);
         out.insert(out.end(), list, list + n);
     }
+    if (kTabs[tab].page == kGeneralPage && (list = app::rows::Page(kCreditsPage, &n)))
+        out.insert(out.end(), list, list + n);
     return out;
 }
 
@@ -64,7 +69,8 @@ std::vector<std::string> TabText(int tab) {
         if (r.kind != Kind::Value) continue;
         std::string kind = "V";
         if (!app::rows::Enabled(r)) kind += 'd';
-        if (app::rows::Opens(r)) kind += 'o';
+        if (app::rows::Plain(r)) kind += 't';
+        else if (app::rows::Opens(r)) kind += 'o';
         out.insert(out.end(), {kind, Ui(r.label), Ui(app::rows::Value(r))});
     }
     return out;

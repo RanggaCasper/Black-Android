@@ -1,5 +1,6 @@
 package com.racas.black;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
@@ -59,6 +60,7 @@ final class ModMenu extends FrameLayout {
     // menu_bridge.cpp's kTabs: CHEATS, WEAPONS, TOUCH, GRAPHICS, GENERAL, EFFECTS
     private static final int CHEATS_TAB = 0;
     private static final int WEAPONS_TAB = 1;
+    private static final int GENERAL_TAB = 4;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final LinearLayout panel;
@@ -370,6 +372,7 @@ final class ModMenu extends FrameLayout {
             page.addView(weaponBox);
             buildWeapons(nativeWeapons());
         }
+        if (tab == GENERAL_TAB && getContext() instanceof Activity) backupRow((Activity) getContext());
         defaults.setVisibility(nativeRestorable(tab) ? VISIBLE : GONE);
         if (keep >= 0 && !stops.isEmpty()) setFocus(Math.min(keep, stops.size() - 1));
     }
@@ -434,7 +437,13 @@ final class ModMenu extends FrameLayout {
 
         Step step = d -> stepRow(r, d);
         LinearLayout.LayoutParams control = new LinearLayout.LayoutParams(0, dp(30), 0.95f);
-        if (kind.indexOf('o') >= 0) {
+        if (kind.indexOf('t') >= 0) {
+            // text alone: nothing to press or step
+            r.value = text(value, 12, DIM);
+            r.value.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+            r.value.setPadding(0, dp(6), dp(8), dp(6));
+            row.addView(r.value, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f));
+        } else if (kind.indexOf('o') >= 0) {
             r.value = button(value, () -> step.by(1));
             row.addView(r.value, control);
             stops.add(new Stop(row, null, () -> step.by(1)));
@@ -486,6 +495,29 @@ final class ModMenu extends FrameLayout {
             v.setBackground(box(on ? HIGHLIGHT : WELL, 0, 0));
             v.setTextColor(on ? HEADING : DIM);
         }
+    }
+
+    // the settings to a zip and back (SettingsBackup), two buttons at the end of the general tab
+    private void backupRow(Activity activity) {
+        heading(page, nativeUi("SETTINGS BACKUP", true));
+        LinearLayout line = new LinearLayout(getContext());
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setBaselineAligned(false);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        Runnable save = () -> SettingsBackup.backup(activity);
+        Runnable load = () -> SettingsBackup.restore(activity);
+        TextView backup = button(nativeUi("BACK UP SETTINGS", true), save);
+        TextView restore = button(nativeUi("RESTORE SETTINGS", true), load);
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(30), 1f);
+        half.rightMargin = dp(4);
+        line.addView(backup, half);
+        line.addView(restore, new LinearLayout.LayoutParams(0, dp(30), 1f));
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.topMargin = dp(4);
+        page.addView(line, llp);
+        stops.add(new Stop(backup, null, save));
+        stops.add(new Stop(restore, null, load));
     }
 
     // ---------------------------------------------------------------- weapons

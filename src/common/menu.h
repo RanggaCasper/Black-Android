@@ -35,6 +35,7 @@ bool Restorable(int page);  // the page ends with RESTORE DEFAULTS in the game's
 bool Enabled(const Row& row);
 // a row whose step opens something rather than changing a value: no arrows beside it in the game's options
 bool Opens(const Row& row);
+bool Plain(const Row& row);  // shown as text alone: a credit with no link
 
 }  // namespace rows
 
