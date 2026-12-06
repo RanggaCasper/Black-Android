@@ -147,7 +147,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kScreenFilter, kGyroInvertX, kGyroInvertY, kUnlockLevels, kUnlockBlackOps, kTouchSkin, kCredit, kBloom,
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
              kDynamicMax, kDynamicHold, kAutoUpdate, kEspBox, kEspSize, kEnemyBars, kAimAssist, kEffectsQuality,
-             kEffectRow = 1000 };  // + effects::Effect: an effect's row
+             kInfiniteMedkits, kEffectRow = 1000 };  // + effects::Effect: an effect's row
 
 bool IsEffectRow(int id) { return id >= kEffectRow && id < kEffectRow + int(effects::kEffects); }
 
@@ -225,6 +225,7 @@ constexpr Row kCheatRows[] = {
     {Kind::Value, kNoRecoil, "NO RECOIL"},
     {Kind::Heading, -1, "PLAYER"},
     {Kind::Value, kGodMode, "GOD MODE"},
+    {Kind::Value, kInfiniteMedkits, "INFINITE MEDKITS"},
     {Kind::Value, kOneHitKill, "ONE-HIT KILL"},
     {Kind::Heading, -1, "AIM"},
     {Kind::Value, kAimAssist, "AIM ASSIST"},
@@ -266,6 +267,7 @@ constexpr Credit kCredits[] = {
     {"DATFOOLDIVE", "FEATURES AND FIXES", "https://github.com/datfooldive"},
     {"BAGASROMADON", "BUTTON SKIN", "https://github.com/bagasromadon"},
     {"Zukiru", "HDR SHADER", nullptr},
+    {"UNKNUW", "SUPPRESSOR + MEDKITS", "https://github.com/UnknuwProjects"},
     {"BUILT WITH", nullptr, nullptr},
     {"XboxXBERecomp", "TGP482", nullptr},
     {"SDL3, GLSLANG, TOML++", "LIBRARIES", nullptr},
@@ -323,6 +325,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kInfiniteAmmo: return &o.infinite_ammo;
         case kNoRecoil: return &o.no_recoil;
         case kGodMode: return &o.god_mode;
+        case kInfiniteMedkits: return &o.infinite_medkits;
         case kOneHitKill: return &o.one_hit_kill;
         case kInfiniteGrenades: return &o.infinite_grenades;
         case kUnlockLevels: return &o.unlock_levels;
@@ -647,6 +650,7 @@ void RestoreDefaults(int page) {
         o.no_recoil = none.no_recoil;
         o.game_speed = none.game_speed;
         o.god_mode = none.god_mode;
+        o.infinite_medkits = none.infinite_medkits;
         o.one_hit_kill = none.one_hit_kill;
         o.infinite_grenades = none.infinite_grenades;
         o.unlock_levels = none.unlock_levels;
@@ -682,6 +686,7 @@ void RestoreDefaults(int page) {
     o.no_recoil = keep.no_recoil;
     o.game_speed = keep.game_speed;
     o.god_mode = keep.god_mode;
+    o.infinite_medkits = keep.infinite_medkits;
     o.one_hit_kill = keep.one_hit_kill;
     o.infinite_grenades = keep.infinite_grenades;
     o.unlock_levels = keep.unlock_levels;

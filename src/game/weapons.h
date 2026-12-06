@@ -9,6 +9,8 @@ struct Choice {
     std::string label;  // display name and the game's code, "AK-47 (AK1)"
     int type;           // index in the level's weapon table
     bool held;          // in one of the player's two slots now
+    int group = 0;      // 0 the plain guns, 1 a permanent suppressor on a gun the game has none for (type | 0x100)
+    bool sound_only = false;  // the suppressor only changes the sound here (the muzzle flash stays)
 };
 
 struct View {
